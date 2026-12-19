@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Quadra Grid</title>
+<meta name="claude:search" content="Quadra Grid — головоломка с блоками на поле 9×9: перетаскивайте фигуры, очищайте линии, столбцы и квадраты 3×3. Комбо, звёзды, дневной уровень, звуки и вибрация. Генератор уровней сам проверяет их проходимость, уровни можно править в JSON-редакторе. Жанр близок к классическим блочным головоломкам вроде 1010.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1c24">
+<style>
+:root{--bg:#eef3f4;--fg:#14262e;--cell:#d9e4e7;--alt:#cbdadf;--panel:#fff;--k1:#e4572e;--k2:#17a2b8;--k3:#f2b134;--k4:#7b5ea7;--k5:#3fa66b;--k6:#d94f8c;--k7:#7a8a91;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1c24;--fg:#e6f0f3;--cell:#182a34;--alt:#1f3541;--panel:#17262f}}
+:root[data-theme="dark"]{--bg:#0f1c24;--fg:#e6f0f3;--cell:#182a34;--alt:#1f3541;--panel:#17262f}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:16px system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;align-items:center;gap:12px;padding:10px;user-select:none;touch-action:manipulation}
+h1{font-size:18px;margin:0;letter-spacing:.08em;text-transform:uppercase}
+.hud{display:flex;gap:8px;width:min(94vw,52vh);justify-content:space-between}
+.hud div{background:var(--panel);border-radius:10px;padding:6px 10px;flex:1;text-align:center;font-size:13px}
+.hud b{display:block;font-size:18px}
+#board{width:min(94vw,52vh);aspect-ratio:1;display:grid;grid-template:repeat(9,1fr)/repeat(9,1fr);gap:2px;background:var(--panel);padding:4px;border-radius:12px}
+.c{background:var(--cell);border-radius:4px}.c.alt{background:var(--alt)}
+.k1{background:var(--k1)!important}.k2{background:var(--k2)!important}.k3{background:var(--k3)!important}.k4{background:var(--k4)!important}.k5{background:var(--k5)!important}.k6{background:var(--k6)!important}.k7{background:var(--k7)!important}
+.c.pv{outline:2px solid var(--k3);outline-offset:-2px;filter:brightness(1.25)}
+.c.clr{animation:clr .28s forwards}
+@keyframes clr{40%{transform:scale(1.15);filter:brightness(1.7)}100%{transform:scale(.3);opacity:.2}}
+#tt{position:fixed;top:28%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:700;color:var(--k3);pointer-events:none;opacity:0;z-index:8}
+#tt.on{animation:tt .9s}
+@keyframes tt{0%{opacity:0;transform:translateX(-50%) scale(.6)}20%{opacity:1;transform:translateX(-50%) scale(1.1)}100%{opacity:0;transform:translateX(-50%) translateY(-30px)}}
+#tray{display:flex;width:min(94vw,52vh);justify-content:space-around;align-items:center;height:calc(min(94vw,52vh)/3.2)}
+.slot{flex:1;height:100%;display:flex;align-items:center;justify-content:center;touch-action:none}
+.pc{display:grid;gap:2px}.pc i{border-radius:4px;display:block}
+#ghost{position:fixed;pointer-events:none;z-index:5;opacity:.92}
+.row{display:flex;gap:8px}
+button{font:inherit;border:0;border-radius:10px;padding:9px 14px;background:var(--panel);color:var(--fg);cursor:pointer}
+button.p{background:var(--k2);color:#fff}
+#ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:9;padding:16px}
+#ov .box{background:var(--bg);border-radius:16px;padding:18px;max-width:420px;width:100%;max-height:90vh;overflow:auto;display:flex;flex-direction:column;gap:10px}
+#ov h2{margin:0;font-size:20px}
+textarea{width:100%;height:150px;font:12px ui-monospace,monospace;background:var(--panel);color:var(--fg);border:0;border-radius:8px;padding:8px}
+small{opacity:.7}.st{font-size:28px;color:var(--k3)}
+</style></head><body>
+<h1>Quadra Grid</h1>
+<div class="hud"><div>Очки<b id="sc">0</b></div><div id="gl">Цель<b>—</b></div><div>Рекорд<b id="bs">0</b></div></div>
+<div id="board"></div>
+<div id="tray"></div>
+<div class="row"><button id="bm">Меню</button><button id="br">Заново</button><button id="bsnd">Звук</button></div>
+<div id="tt"></div>
+<div id="ov"><div class="box" id="ovb"></div></div>
+<div id="ghost"></div>
+<script>
+const $=s=>document.querySelector(s);
+const RAW=["#","##","#/#","###","#/#/#","####","#/#/#/#","##/##","###/###/###","#./##",".#/##","##/#.","##/.#","#./#./##",".#/.#/##","###/#..","###/..#","###/.#.","###/#../#.."];
+const parse=s=>s.split("/").flatMap((row,r)=>[...row].reduce((a,ch,c)=>(ch=="#"&&a.push([r,c]),a),[]));
+// ===== УРОВНИ: '#' — занятая клетка, '.' — пустая. goal: {lines:N} или {score:N}. pieces — необязательный список фигур. =====
+const DEF=[
+{name:"Разминка",grid:[".........",".........",".........",".........",".........",".........",".........",".........","........."],goal:{lines:5},pieces:["#","##","#/#","###","#/#/#","##/##"]},
+{name:"Углы",grid:["#.......#",".........",".........",".........","....#....",".........",".........",".........","#.......#"],goal:{lines:8}},
+{name:"Шахматка",grid:[".#.#.#.#.",".........","#.#.#.#.#",".........",".#.#.#.#.",".........","#.#.#.#.#",".........",".#.#.#.#."],goal:{score:300}},
+{name:"Крест",grid:["....#....","....#....","....#....","....#....","####.####","....#....","....#....","....#....","....#...."],goal:{lines:10}},
+{name:"Тесно",grid:["##.....##","#.......#",".........",".........",".........",".........",".........","#.......#","##.....##"],goal:{lines:12}}];
+const valid=v=>Array.isArray(v)&&v.length>0&&v.every(l=>l&&Array.isArray(l.grid)&&l.grid.length==9&&l.grid.every(r=>typeof r=="string"&&r.length==9)&&(!l.pieces||l.pieces.every(p=>typeof p=="string"&&/^[#.\/]+$/.test(p)&&p.includes("#"))));
+function ld(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}
+function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+let LV=ld("qg_levels");if(!valid(LV))LV=DEF;
+let best=+ld("qg_best")||0,ST=ld("qg_st")||{},mute=!!ld("qg_mute");
+let RF=Math.random;const rnd=n=>RF()*n|0;
+const mul=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+let G,tray,score,lines,li=-1,CUR=null,over,pool,combo=0,mc=0,lock=false;
+const board=$("#board"),cells=[];
+for(let i=0;i<81;i++){const d=document.createElement("div");const r=i/9|0,c=i%9;d.className="c"+((((r/3|0)+(c/3|0))%2)?" alt":"");board.appendChild(d);cells.push(d)}
+// ===== ядро =====
+const fit=(g,s,r,c)=>s.every(([a,b])=>{const y=r+a,x=c+b;return y>=0&&y<9&&x>=0&&x<9&&!g[y][x]});
+function full(g,s,r,c){const U=new Set();
+ s.forEach(([a,b])=>{const y=r+a,x=c+b;U.add("r"+y);U.add("c"+x);U.add("b"+((y/3|0)*3+(x/3|0)))});
+ const out=[];U.forEach(k=>{const t=k[0],i=+k.slice(1),cs=[];
+  for(let j=0;j<9;j++)cs.push(t=="r"?[i,j]:t=="c"?[j,i]:[(i/3|0)*3+(j/3|0),(i%3)*3+j%3]);
+  if(cs.every(([y,x])=>g[y][x]))out.push(cs)});return out}
+function put(g,s,r,c,k){s.forEach(([a,b])=>g[r+a][c+b]=k);return full(g,s,r,c)}
+const anyFit=(g,s)=>{for(let r=0;r<9;r++)for(let c=0;c<9;c++)if(fit(g,s,r,c))return true;return false};
+// ===== звук и вибрация =====
+let AC;
+function sfx(n){if(mute)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();
+ o.type="triangle";o.frequency.value=n?420+n*110+combo*50:300;g.gain.value=.08;o.connect(g);g.connect(AC.destination);o.start();
+ g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+(n?.35:.12));o.stop(AC.currentTime+.36)}catch(e){}}
+function buzz(n){try{if(!mute&&navigator.vibrate)navigator.vibrate(n>1?[20,30,40]:n?[25]:8)}catch(e){}}
+function toast(t){const e=$("#tt");e.textContent=t;e.classList.remove("on");void e.offsetWidth;e.classList.add("on")}
+// ===== игра =====
+function start(i,X){li=i;CUR=X||(i>=0?LV[i]:null);const L=CUR;
+ G=Array.from({length:9},(_,r)=>Array.from({length:9},(_,c)=>L&&L.grid[r][c]=="#"?7:0));
+ pool=(L&&L.pieces?L.pieces:RAW).map(parse);score=0;lines=0;over=false;combo=0;mc=0;lock=false;refill();hide();render()}
+function refill(){let t=0;do{tray=[0,1,2].map(()=>({s:pool[rnd(pool.length)],k:1+rnd(6)}))}while(!tray.some(p=>anyFit(G,p.s))&&++t<30)}
+const canAny=()=>tray.some(p=>p&&anyFit(G,p.s));
+function place(i,r,c){const p=tray[i],u=put(G,p.s,r,c,p.k),n=u.length;score+=p.s.length;tray[i]=null;sfx(0);buzz(0);render();
+ const fin=()=>{u.forEach(cs=>cs.forEach(([y,x])=>G[y][x]=0));
+  if(n){combo++;mc=Math.max(mc,combo);lines+=n;score+=10*n*n*combo;sfx(n);buzz(n);if(combo>1)toast("Комбо ×"+combo)}else combo=0;
+  if(tray.every(t=>!t))refill();if(score>best){best=score;sv("qg_best",best)}render();check()};
+ if(n){lock=true;u.forEach(cs=>cs.forEach(([y,x])=>cells[y*9+x].classList.add("clr")));setTimeout(()=>{lock=false;fin()},280)}else fin()}
+const stars=n=>"★".repeat(n)+"☆".repeat(3-n);
+function stKey(){return li==-2?"d"+CUR.name:li>=0?LV[li].name:null}
+function check(){const L=CUR;
+ if(L&&L.goal&&((L.goal.lines&&lines>=L.goal.lines)||(L.goal.score&&score>=L.goal.score))){
+  const s=1+(mc>=2)+(mc>=4),k=stKey();ST[k]=Math.max(ST[k]||0,s);sv("qg_st",ST);over=true;
+  const nx=li>=0&&li+1<LV.length;
+  return show("Уровень пройден!","<div class='st'>"+stars(s)+"</div><p>Очки: "+score+" · лучшее комбо ×"+mc+"</p><small>★★ — комбо ×2, ★★★ — комбо ×4</small>",[nx?["Дальше",()=>start(li+1),1]:["В меню",menu,1],["Ещё раз",()=>start(li,CUR)]])}
+ if(!canAny()){over=true;show("Нет ходов","<p>Очки: "+score+"</p>",[["Заново",()=>start(li,CUR),1],["Меню",menu]])}}
+function pieceEl(s,k,px){const w=Math.max(...s.map(q=>q[1]))+1,h=Math.max(...s.map(q=>q[0]))+1;
+ const d=document.createElement("div");d.className="pc";d.style.gridTemplate=`repeat(${h},${px}px)/repeat(${w},${px}px)`;
+ s.forEach(([a,b])=>{const i=document.createElement("i");i.className="k"+k;i.style.gridArea=`${a+1}/${b+1}`;d.appendChild(i)});return d}
+function render(){
+ cells.forEach((d,i)=>{const v=G[i/9|0][i%9];d.className="c"+((((i/9|0)/3|0)+((i%9)/3|0))%2?" alt":"")+(v?" k"+v:"")});
+ const t=$("#tray");t.innerHTML="";const px=Math.min(board.clientWidth/9*.6,24)|0||14;
+ tray.forEach((p,i)=>{const sl=document.createElement("div");sl.className="slot";
+  if(p){sl.appendChild(pieceEl(p.s,p.k,px));sl.addEventListener("pointerdown",e=>down(e,i,sl))}t.appendChild(sl)});
+ $("#sc").textContent=score;$("#bs").textContent=best;$("#bsnd").textContent=mute?"Звук: выкл":"Звук";
+ const L=CUR;$("#gl").innerHTML="Цель<b>"+(L?(L.goal&&L.goal.lines?lines+"/"+L.goal.lines+" лин.":L.goal&&L.goal.score?"≥"+L.goal.score:"—"):"∞")+"</b>"}
+function pos(e,g){const br=board.getBoundingClientRect(),st=br.width/9;
+ const left=e.clientX-g.offsetWidth/2,top=e.clientY-g.offsetHeight-48;
+ g.style.left=left+"px";g.style.top=top+"px";
+ return[Math.round((top-br.top-4)/st),Math.round((left-br.left-4)/st)]}
+function preview(i,r,c){cells.forEach(d=>d.classList.remove("pv"));
+ const p=tray[i];if(fit(G,p.s,r,c)){p.s.forEach(([a,b])=>cells[(r+a)*9+c+b].classList.add("pv"));return true}return false}
+function down(e,i,sl){if(over||lock)return;e.preventDefault();sl.setPointerCapture(e.pointerId);
+ const g=$("#ghost");g.innerHTML="";g.appendChild(pieceEl(tray[i].s,tray[i].k,board.clientWidth/9-2));
+ let rc=pos(e,g);preview(i,...rc);
+ sl.onpointermove=ev=>{rc=pos(ev,g);preview(i,...rc)};
+ sl.onpointerup=ev=>{sl.onpointermove=sl.onpointerup=null;g.innerHTML="";cells.forEach(d=>d.classList.remove("pv"));
+  const[r,c]=pos(ev,g);if(fit(G,tray[i].s,r,c))place(i,r,c)};
+ sl.onpointercancel=()=>{g.innerHTML="";cells.forEach(d=>d.classList.remove("pv"))}}
+// ===== генератор с проверкой проходимости (жадный бот) =====
+function unitFull(g,r,c){const R=g[r].every(x=>x=="#"),C=g.every(row=>row[c]=="#"),br=(r/3|0)*3,bc=(c/3|0)*3;let B=true;
+ for(let y=0;y<3;y++)for(let x=0;x<3;x++)if(g[br+y][bc+x]!="#")B=false;return R||C||B}
+function sim(L){const g=L.grid.map(r=>[...r].map(ch=>ch=="#"?7:0)),P=(L.pieces||RAW).map(parse);let sc=0,ln=0;
+ const done=()=>L.goal.lines?ln>=L.goal.lines:sc>=L.goal.score;
+ for(let st=0;st<120;st++){const hand=[0,1,2].map(()=>P[rnd(P.length)]);
+  while(hand.length){let b=null;
+   hand.forEach((s,i)=>{for(let r=0;r<9;r++)for(let c=0;c<9;c++)if(fit(g,s,r,c)){
+    s.forEach(([a,d])=>g[r+a][c+d]=1);const n=full(g,s,r,c).length;let ct=0;
+    s.forEach(([a,d])=>[[1,0],[-1,0],[0,1],[0,-1]].forEach(([e,f])=>{const y=r+a+e,x=c+d+f;if(y<0||y>8||x<0||x>8||g[y][x])ct++}));
+    s.forEach(([a,d])=>g[r+a][c+d]=0);const v=n*20+ct;if(!b||v>b.v)b={v,i,r,c}}});
+   if(!b)return false;
+   const s=hand.splice(b.i,1)[0],u=put(g,s,b.r,b.c,1);u.forEach(cs=>cs.forEach(([y,x])=>g[y][x]=0));
+   sc+=s.length+10*u.length*u.length;ln+=u.length;if(done())return true}}
+ return false}
+function gen(n,dd,rf){const old=RF;if(rf)RF=rf;const out=[];
+ for(let k=0;k<n;k++){const d=dd!=null?dd:Math.min(1,(LV.length+k)/25);let L,t=0;
+  do{const cnt=Math.round(6+d*24),g=Array.from({length:9},()=>Array(9).fill("."));let placed=0,q=0;
+   while(placed<cnt&&q++<800){const r=rnd(9),c=rnd(9);if(g[r][c]=="#")continue;g[r][c]="#";if(unitFull(g,r,c)){g[r][c]=".";continue}placed++}
+   L={name:"Ур. "+(LV.length+k+1),grid:g.map(r=>r.join("")),goal:RF()<.5?{lines:Math.round(6+d*10)}:{score:Math.round(200+d*500)}}
+  }while(!sim(L)&&++t<6);out.push(L)}
+ RF=old;return out}
+function daily(){const d=new Date(),seed=d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate();
+ const L=gen(1,.55,mul(seed))[0];L.name="Дневной "+d.toLocaleDateString("ru");return L}
+// ===== интерфейс =====
+function show(t,html,btns){const b=$("#ovb");b.innerHTML="<h2>"+t+"</h2>"+html;
+ const r=document.createElement("div");r.className="row";r.style.flexWrap="wrap";
+ (btns||[]).forEach(([n,f,p])=>{const x=document.createElement("button");x.textContent=n;if(p)x.className="p";x.onclick=f;r.appendChild(x)});
+ b.appendChild(r);$("#ov").style.display="flex";return b}
+function hide(){$("#ov").style.display="none"}
+function menu(){
+ const b=show("Quadra Grid","<small>Выберите уровень</small>",[["Без конца",()=>start(-1),1],["Дневной уровень",()=>start(-2,daily())]]);
+ const row=document.createElement("div");row.className="row";row.style.flexWrap="wrap";b.appendChild(row);
+ LV.forEach((l,i)=>{const x=document.createElement("button"),s=ST[l.name]||0;x.textContent=(s?stars(s)+" ":"")+(i+1)+". "+l.name;x.onclick=()=>start(i);row.appendChild(x)});
+ const det=document.createElement("details");det.innerHTML="<summary>Редактор уровней (JSON)</summary><p><small>'#' — занятая клетка, '.' — пустая; 9 строк по 9 символов. goal: {lines:N} или {score:N}. pieces — необязательный список фигур, например \"##/#.\".</small></p>";
+ const ta=document.createElement("textarea");ta.value=JSON.stringify(LV);det.appendChild(ta);
+ const msg=document.createElement("small"),ap=document.createElement("button");ap.textContent="Применить";
+ ap.onclick=()=>{try{const v=JSON.parse(ta.value);if(!valid(v))throw 0;LV=v;sv("qg_levels",v);menu()}catch(e){msg.textContent="Ошибка в JSON или в формате уровней"}};
+ const rs=document.createElement("button");rs.textContent="Сбросить";rs.onclick=()=>{LV=DEF;sv("qg_levels",DEF);menu()};
+ const gb=document.createElement("button");gb.textContent="+10 проверенных уровней";gb.onclick=()=>{LV=LV.concat(gen(10));sv("qg_levels",LV);menu()};
+ det.append(ap," ",rs," ",gb," ",msg);b.appendChild(det)}
+$("#bm").onclick=menu;$("#br").onclick=()=>start(li,CUR);
+$("#bsnd").onclick=()=>{mute=!mute;sv("qg_mute",mute);render()};
+addEventListener("resize",render);
+start(0);menu();
+</script></body></html>
